@@ -1,4 +1,4 @@
--- Attendance Manager App (B.Tech CS&IT 2026) — Supabase PostgreSQL Schema
+-- Attendance Manager (B.Tech CS&IT 2026) — Supabase PostgreSQL Schema
 -- Run this SQL once in your Supabase Dashboard -> SQL Editor
 
 create table if not exists public.students (
@@ -22,6 +22,12 @@ create table if not exists public.attendance_sessions (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.holidays (
+  date date primary key,
+  reason text not null default '',
+  created_at timestamptz not null default now()
+);
+
 create index if not exists idx_attendance_sessions_date
   on public.attendance_sessions(date);
 
@@ -32,6 +38,7 @@ create index if not exists idx_attendance_sessions_subject_id
 alter table public.students enable row level security;
 alter table public.subjects enable row level security;
 alter table public.attendance_sessions enable row level security;
+alter table public.holidays enable row level security;
 
 drop policy if exists "Allow app access to students" on public.students;
 create policy "Allow app access to students"
@@ -48,5 +55,11 @@ create policy "Allow app access to subjects"
 drop policy if exists "Allow app access to attendance_sessions" on public.attendance_sessions;
 create policy "Allow app access to attendance_sessions"
   on public.attendance_sessions for all
+  using (true)
+  with check (true);
+
+drop policy if exists "Allow app access to holidays" on public.holidays;
+create policy "Allow app access to holidays"
+  on public.holidays for all
   using (true)
   with check (true);

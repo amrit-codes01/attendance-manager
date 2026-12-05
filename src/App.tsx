@@ -17,6 +17,7 @@ import { INITIAL_STUDENTS, INITIAL_SUBJECTS } from './data/initialData';
 import type {
   AttendanceSession,
   BackupPayload,
+  Holiday,
   NavTab,
   Student,
   Subject,
@@ -24,16 +25,19 @@ import type {
 } from './types';
 import { compareRollNo, getTodayISO } from './utils/attendanceUtils';
 import {
+  loadHolidays,
   loadSessions,
   loadStudents,
   loadSubjects,
   loadTheme,
+  saveHolidays,
   saveSessions,
   saveStudents,
   saveSubjects,
   saveTheme,
 } from './utils/storage';
 import {
+  deleteHolidayRemote,
   deleteSessionRemote,
   deleteStudentRemote,
   deleteSubjectRemote,
@@ -42,6 +46,7 @@ import {
   replaceStudentsRemote,
   syncAllToSupabase,
   updateStudentRemote,
+  upsertHolidayRemote,
   upsertSessionRemote,
   upsertStudentsRemote,
   upsertSubjectRemote,
@@ -63,11 +68,13 @@ export default function App() {
   const [students, setStudents] = useState<Student[]>(() => loadStudents());
   const [subjects, setSubjects] = useState<Subject[]>(() => loadSubjects());
   const [sessions, setSessions] = useState<AttendanceSession[]>(() => loadSessions());
+  const [holidays, setHolidays] = useState<Holiday[]>(() => loadHolidays());
 
   // Cross-tab navigation context
   const [takeTarget, setTakeTarget] = useState<{ date?: string; subjectId?: string }>({});
   const [recordsDate, setRecordsDate] = useState<string>(getTodayISO());
   const [reportsDefaultersOnly, setReportsDefaultersOnly] = useState<boolean>(false);
+  const [individualPickerSignal, setIndividualPickerSignal] = useState<number>(0);
   const [settingsSection, setSettingsSection] = useState<'students' | 'subjects' | 'data'>('students');
 
   // Toast feedback banner
@@ -95,6 +102,10 @@ export default function App() {
   }, [sessions]);
 
   useEffect(() => {
+    saveHolidays(holidays);
+  }, [holidays]);
+
+  useEffect(() => {
     if (!toastMessage) return;
     const timer = window.setTimeout(() => setToastMessage(null), 3500);
     return () => window.clearTimeout(timer);
@@ -114,15 +125,22 @@ export default function App() {
           return;
         }
         const remote = await fetchSupabaseBootstrap();
-        if (remote.students.length === 0 && remote.subjects.length === 0 && remote.sessions.length === 0) {
+        if (
+          remote.students.length === 0 &&
+          remote.subjects.length === 0 &&
+          remote.sessions.length === 0 &&
+          (remote.holidays?.length ?? 0) === 0
+        ) {
           // Empty Supabase workspace: seed current local batch & subjects
           const currentStudents = loadStudents();
           const currentSubjects = loadSubjects();
           const currentSessions = loadSessions();
+          const currentHolidays = loadHolidays();
           await syncAllToSupabase({
             students: currentStudents,
             subjects: currentSubjects,
             sessions: currentSessions,
+            holidays: currentHolidays,
           });
           const refreshedStatus = await fetchSupabaseStatus();
           setSupabaseStatus(refreshedStatus);
@@ -131,6 +149,7 @@ export default function App() {
           setStudents([...remote.students].sort((a, b) => compareRollNo(a.rollNo, b.rollNo)));
           setSubjects(remote.subjects);
           setSessions(remote.sessions);
+          setHolidays(remote.holidays || []);
           if (!silent) notify('Loaded latest data from Supabase.');
         }
       } catch {
@@ -173,6 +192,27 @@ export default function App() {
   const handleDeleteSession = (sessionId: string) => {
     setSessions((prev) => prev.filter((s) => s.id !== sessionId));
     runRemoteSync(deleteSessionRemote(sessionId));
+  };
+
+  const handleMarkHoliday = (date: string, reason: string) => {
+    const entry: Holiday = {
+      date,
+      reason: reason.trim() || 'Holiday',
+      createdAt: new Date().toISOString(),
+    };
+    setHolidays((prev) => {
+      const withoutDate = prev.filter((h) => h.date !== date);
+      return [...withoutDate, entry].sort((a, b) => b.date.localeCompare(a.date));
+    });
+    setSessions((prev) => prev.filter((s) => s.date !== date));
+    runRemoteSync(upsertHolidayRemote(entry));
+    notify(`Marked ${date} as Holiday (${entry.reason}).`);
+  };
+
+  const handleRemoveHoliday = (date: string) => {
+    setHolidays((prev) => prev.filter((h) => h.date !== date));
+    runRemoteSync(deleteHolidayRemote(date));
+    notify(`Removed holiday status for ${date}.`);
   };
 
   const handleAddStudent = (student: Student) => {
@@ -247,14 +287,17 @@ export default function App() {
 
   const handleRestoreBackup = (payload: BackupPayload) => {
     const sorted = [...payload.students].sort((a, b) => compareRollNo(a.rollNo, b.rollNo));
+    const nextHolidays = payload.holidays || [];
     setStudents(sorted);
     setSubjects(payload.subjects);
     setSessions(payload.sessions);
+    setHolidays(nextHolidays);
     runRemoteSync(
       syncAllToSupabase({
         students: sorted,
         subjects: payload.subjects,
         sessions: payload.sessions,
+        holidays: nextHolidays,
         replace: true,
       })
     );
@@ -264,11 +307,13 @@ export default function App() {
     setStudents(INITIAL_STUDENTS);
     setSubjects(INITIAL_SUBJECTS);
     setSessions([]);
+    setHolidays([]);
     runRemoteSync(
       syncAllToSupabase({
         students: INITIAL_STUDENTS,
         subjects: INITIAL_SUBJECTS,
         sessions: [],
+        holidays: [],
         replace: true,
       })
     );
@@ -281,6 +326,7 @@ export default function App() {
         students,
         subjects,
         sessions,
+        holidays,
         replace: true,
       });
       const status = await fetchSupabaseStatus();
@@ -406,9 +452,15 @@ export default function App() {
                 students={students}
                 subjects={subjects}
                 sessions={sessions}
+                holidays={holidays}
                 onStartAttendance={(d, s) => openTakeAttendance(d, s)}
                 onOpenReportsDefaulters={() => {
                   setReportsDefaultersOnly(true);
+                  setActiveTab('reports');
+                }}
+                onOpenIndividualStudent={() => {
+                  setReportsDefaultersOnly(false);
+                  setIndividualPickerSignal((n) => n + 1);
                   setActiveTab('reports');
                 }}
                 onOpenRecordsForToday={() => {
@@ -424,9 +476,12 @@ export default function App() {
                 students={students}
                 subjects={subjects}
                 sessions={sessions}
+                holidays={holidays}
                 initialDate={takeTarget.date}
                 initialSubjectId={takeTarget.subjectId}
                 onSaveSession={handleSaveSession}
+                onMarkHoliday={handleMarkHoliday}
+                onRemoveHoliday={handleRemoveHoliday}
                 onGoToSettingsSubjects={() => {
                   setSettingsSection('subjects');
                   setActiveTab('settings');
@@ -440,9 +495,12 @@ export default function App() {
                 students={students}
                 subjects={subjects}
                 sessions={sessions}
+                holidays={holidays}
                 initialSelectedDate={recordsDate}
                 onEditSession={(d, subjId) => openTakeAttendance(d, subjId)}
                 onDeleteSession={handleDeleteSession}
+                onMarkHoliday={handleMarkHoliday}
+                onRemoveHoliday={handleRemoveHoliday}
                 onNotify={notify}
               />
             )}
@@ -453,6 +511,8 @@ export default function App() {
                 subjects={subjects}
                 sessions={sessions}
                 initialDefaultersOnly={reportsDefaultersOnly}
+                individualPickerSignal={individualPickerSignal}
+                onPickerOpened={() => setIndividualPickerSignal(0)}
                 onNotify={notify}
               />
             )}
@@ -462,6 +522,7 @@ export default function App() {
                 students={students}
                 subjects={subjects}
                 sessions={sessions}
+                holidays={holidays}
                 initialSection={settingsSection}
                 supabaseStatus={supabaseStatus}
                 isSyncingDb={isSyncingDb}

@@ -1,4 +1,4 @@
-import type { AttendanceSession, Student, Subject } from '../types';
+import type { AttendanceSession, Holiday, Student, Subject } from '../types';
 
 export interface SupabaseStatus {
   configured: boolean;
@@ -36,6 +36,12 @@ create table if not exists public.attendance_sessions (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.holidays (
+  date date primary key,
+  reason text not null default '',
+  created_at timestamptz not null default now()
+);
+
 create index if not exists idx_attendance_sessions_date
   on public.attendance_sessions(date);
 
@@ -45,6 +51,7 @@ create index if not exists idx_attendance_sessions_subject_id
 alter table public.students enable row level security;
 alter table public.subjects enable row level security;
 alter table public.attendance_sessions enable row level security;
+alter table public.holidays enable row level security;
 
 drop policy if exists "Allow app access to students" on public.students;
 create policy "Allow app access to students"
@@ -61,6 +68,12 @@ create policy "Allow app access to subjects"
 drop policy if exists "Allow app access to attendance_sessions" on public.attendance_sessions;
 create policy "Allow app access to attendance_sessions"
   on public.attendance_sessions for all
+  using (true)
+  with check (true);
+
+drop policy if exists "Allow app access to holidays" on public.holidays;
+create policy "Allow app access to holidays"
+  on public.holidays for all
   using (true)
   with check (true);`;
 
@@ -87,6 +100,7 @@ export function fetchSupabaseBootstrap(): Promise<{
   students: Student[];
   subjects: Subject[];
   sessions: AttendanceSession[];
+  holidays: Holiday[];
 }> {
   return requestJson('/api/supabase/bootstrap');
 }
@@ -95,6 +109,7 @@ export function syncAllToSupabase(payload: {
   students: Student[];
   subjects: Subject[];
   sessions: AttendanceSession[];
+  holidays?: Holiday[];
   replace?: boolean;
 }): Promise<{ ok: boolean }> {
   return requestJson('/api/supabase/sync-all', {
@@ -152,6 +167,19 @@ export function upsertSessionRemote(session: AttendanceSession): Promise<{ ok: b
 
 export function deleteSessionRemote(sessionId: string): Promise<{ ok: boolean }> {
   return requestJson(`/api/supabase/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function upsertHolidayRemote(holiday: Holiday): Promise<{ ok: boolean }> {
+  return requestJson('/api/supabase/holidays', {
+    method: 'POST',
+    body: JSON.stringify(holiday),
+  });
+}
+
+export function deleteHolidayRemote(date: string): Promise<{ ok: boolean }> {
+  return requestJson(`/api/supabase/holidays/${encodeURIComponent(date)}`, {
     method: 'DELETE',
   });
 }

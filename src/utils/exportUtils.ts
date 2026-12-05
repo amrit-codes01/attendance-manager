@@ -2,7 +2,15 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import type { AttendanceSession, Student, Subject } from '../types';
-import { compareRollNo, computeSessionStats, formatPercent, formatReadableDate, getTodayISO } from './attendanceUtils';
+import {
+  compareRollNo,
+  computeSessionStats,
+  formatPercent,
+  formatReadableDate,
+  getStudentHistory,
+  getStudentSubjectBreakdown,
+  getTodayISO,
+} from './attendanceUtils';
 
 function sanitizeFileSegment(text: string): string {
   const cleaned = text.replace(/[^a-zA-Z0-9]+/g, '');
@@ -373,5 +381,245 @@ export function exportFullReportToExcel(params: {
 
   const filename = `CSIT_2026_Full_Attendance_${getTodayISO()}.xlsx`;
   XLSX.writeFile(wb, filename);
+  return filename;
+}
+
+/**
+ * Generates an individual student PDF report containing overall summary,
+ * subject-wise breakdown, and every individual class date/status log.
+ */
+export function exportStudentToPDF(params: {
+  student: Student;
+  subjects: Subject[];
+  sessions: AttendanceSession[];
+  subjectIdFilter?: string;
+  startDate?: string;
+  endDate?: string;
+  statusFilter?: 'all' | 'present' | 'absent';
+}): string {
+  const {
+    student,
+    subjects,
+    sessions,
+    subjectIdFilter = 'all',
+    startDate = '',
+    endDate = '',
+    statusFilter = 'all',
+  } = params;
+
+  const subjectMap = new Map(subjects.map((s) => [s.id, s]));
+  const rawBreakdown = getStudentSubjectBreakdown(student.rollNo, subjects, sessions, {
+    startDate,
+    endDate,
+  });
+  const breakdown =
+    subjectIdFilter !== 'all'
+      ? rawBreakdown.filter((row) => row.subject.id === subjectIdFilter)
+      : rawBreakdown;
+
+  const allHistory = getStudentHistory(student.rollNo, sessions, subjects, {
+    subjectId: subjectIdFilter,
+    startDate,
+    endDate,
+  }).sort((a, b) => a.date.localeCompare(b.date));
+
+  const filteredHistory =
+    statusFilter === 'all'
+      ? allHistory
+      : allHistory.filter((entry) => entry.status === statusFilter);
+
+  const attended = allHistory.filter((e) => e.status === 'present').length;
+  const absent = allHistory.filter((e) => e.status === 'absent').length;
+  const totalClasses = attended + absent;
+  const percentage = totalClasses > 0 ? Math.round((attended / totalClasses) * 1000) / 10 : null;
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+  // Header
+  doc.setFontSize(15.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text('CS&IT Individual Student Attendance Report 2026', 14, 18);
+
+  const subjectLabel =
+    subjectIdFilter !== 'all'
+      ? subjectMap.get(subjectIdFilter)?.name || 'Selected Subject'
+      : 'All Subjects';
+  const periodLabel =
+    startDate || endDate
+      ? `${startDate || 'Start'} to ${endDate || 'Present'}`
+      : 'All Recorded Dates';
+
+  doc.setFontSize(10.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(30, 41, 59);
+  doc.text(`Student: ${student.rollNo} — ${student.name}`, 14, 25);
+
+  doc.setFontSize(9.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Subject: ${subjectLabel}    |    Period: ${periodLabel}`, 14, 31);
+
+  // Summary bar
+  doc.setFillColor(241, 245, 249);
+  doc.roundedRect(14, 35, 182, 11, 2, 2, 'F');
+  doc.setFontSize(9.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text(
+    `Total Classes: ${totalClasses}    |    Attended: ${attended}    |    Absent: ${absent}    |    Overall: ${formatPercent(percentage)}`,
+    18,
+    42
+  );
+
+  // Section 1: Subject-wise Breakdown
+  doc.setFontSize(11);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text('Subject-wise Attendance Summary', 14, 54);
+
+  const breakdownBody =
+    breakdown.length > 0
+      ? breakdown.map((row) => [
+          row.subject.name,
+          row.subject.teacher || '—',
+          String(row.attended),
+          String(row.absent),
+          String(row.totalClasses),
+          formatPercent(row.percentage),
+        ])
+      : [['No subjects configured', '—', '0', '0', '0', '—']];
+
+  const drawFooter = (pageNumber: number) => {
+    const pageHeight = doc.internal.pageSize.getHeight();
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(148, 163, 184);
+    doc.text('CS&IT 2026 · Created by AMRIT DUBEY', 14, pageHeight - 8);
+    doc.text(`Page ${pageNumber}`, 196, pageHeight - 8, { align: 'right' });
+  };
+
+  autoTable(doc, {
+    startY: 57,
+    head: [['Subject', 'Faculty', 'Attended', 'Absent', 'Total', '%']],
+    body: breakdownBody,
+    theme: 'grid',
+    styles: {
+      fontSize: 8.5,
+      cellPadding: 2.2,
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: [30, 41, 59],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+    },
+    columnStyles: {
+      0: { cellWidth: 'auto', fontStyle: 'bold' },
+      1: { cellWidth: 42 },
+      2: { cellWidth: 20, halign: 'center' },
+      3: { cellWidth: 18, halign: 'center' },
+      4: { cellWidth: 18, halign: 'center' },
+      5: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
+    },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.column.index === 5) {
+        const raw = String(data.cell.raw);
+        const num = parseFloat(raw);
+        if (!Number.isNaN(num)) {
+          if (num >= 75) data.cell.styles.textColor = [5, 150, 105];
+          else if (num >= 60) data.cell.styles.textColor = [217, 119, 6];
+          else data.cell.styles.textColor = [220, 38, 38];
+        }
+      }
+    },
+    didDrawPage: (data) => drawFooter(data.pageNumber),
+  });
+
+  // Section 2: Individual Classes Date-by-Date Log
+  const docWithTable = doc as jsPDF & { lastAutoTable?: { finalY?: number } };
+  let nextY = (docWithTable.lastAutoTable?.finalY ?? 85) + 10;
+  if (nextY > 250) {
+    doc.addPage();
+    nextY = 18;
+  }
+
+  const filterNote =
+    statusFilter === 'present'
+      ? ' (Attended Classes Only)'
+      : statusFilter === 'absent'
+      ? ' (Missed Classes Only)'
+      : '';
+
+  doc.setFontSize(11);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Individual Classes Attendance Log${filterNote} (${filteredHistory.length})`, 14, nextY);
+
+  const historyBody =
+    filteredHistory.length > 0
+      ? filteredHistory.map((entry, idx) => {
+          const [y, m, d] = entry.date.split('-').map(Number);
+          const weekday =
+            y && m && d
+              ? new Date(y, m - 1, d).toLocaleDateString('en-IN', { weekday: 'short' })
+              : '—';
+          return [
+            String(idx + 1),
+            entry.date,
+            weekday,
+            entry.subjectName,
+            entry.teacher || '—',
+            entry.status === 'present' ? 'Present' : 'Absent',
+          ];
+        })
+      : [['—', '—', '—', 'No matching classes recorded', '—', '—']];
+
+  autoTable(doc, {
+    startY: nextY + 3,
+    head: [['S.No', 'Date', 'Day', 'Subject', 'Faculty', 'Status']],
+    body: historyBody,
+    theme: 'grid',
+    styles: {
+      fontSize: 8.5,
+      cellPadding: 2.2,
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: statusFilter === 'present' ? [22, 101, 52] : [37, 99, 235],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+    },
+    columnStyles: {
+      0: { cellWidth: 14, halign: 'center' },
+      1: { cellWidth: 24, halign: 'center' },
+      2: { cellWidth: 16, halign: 'center' },
+      3: { cellWidth: 'auto', fontStyle: 'bold' },
+      4: { cellWidth: 36 },
+      5: { cellWidth: 22, halign: 'center' },
+    },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.column.index === 5) {
+        const val = String(data.cell.raw);
+        if (val === 'Present') {
+          data.cell.styles.textColor = [5, 150, 105];
+          data.cell.styles.fontStyle = 'bold';
+        } else if (val === 'Absent') {
+          data.cell.styles.textColor = [220, 38, 38];
+          data.cell.styles.fontStyle = 'bold';
+        }
+      }
+    },
+    didDrawPage: (data) => drawFooter(data.pageNumber),
+  });
+
+  const statusSuffix =
+    statusFilter === 'present' ? '_Attended' : statusFilter === 'absent' ? '_Absent' : '';
+  const filename = `Student_${sanitizeFileSegment(student.rollNo)}_${sanitizeFileSegment(student.name)}${statusSuffix}_${getTodayISO()}.pdf`;
+  doc.save(filename);
   return filename;
 }

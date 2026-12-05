@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CalendarOff,
   Check,
   CheckCheck,
   Copy,
@@ -12,7 +13,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { AttendanceSession, AttendanceStatus, Student, Subject } from '../types';
+import type { AttendanceSession, AttendanceStatus, Holiday, Student, Subject } from '../types';
 import {
   buildSessionId,
   buildWhatsAppAbsenteesMessage,
@@ -25,14 +26,18 @@ import {
   matchesStudentQuery,
 } from '../utils/attendanceUtils';
 import { exportDayToPDF } from '../utils/exportUtils';
+import { HolidayModal } from './HolidayModal';
 
 interface TakeAttendanceProps {
   students: Student[];
   subjects: Subject[];
   sessions: AttendanceSession[];
+  holidays: Holiday[];
   initialDate?: string;
   initialSubjectId?: string;
   onSaveSession: (session: AttendanceSession) => void;
+  onMarkHoliday: (date: string, reason: string) => void;
+  onRemoveHoliday: (date: string) => void;
   onGoToSettingsSubjects: () => void;
   onNotify: (message: string) => void;
 }
@@ -47,9 +52,12 @@ export const TakeAttendance: React.FC<TakeAttendanceProps> = ({
   students,
   subjects,
   sessions,
+  holidays,
   initialDate,
   initialSubjectId,
   onSaveSession,
+  onMarkHoliday,
+  onRemoveHoliday,
   onGoToSettingsSubjects,
   onNotify,
 }) => {
@@ -111,6 +119,17 @@ export const TakeAttendance: React.FC<TakeAttendanceProps> = ({
 
   // Warning modal for unmarked students before saving
   const [showUnmarkedModal, setShowUnmarkedModal] = useState(false);
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
+
+  const currentHoliday = useMemo(
+    () => holidays.find((h) => h.date === date),
+    [holidays, date]
+  );
+
+  const sessionsOnDateCount = useMemo(
+    () => sessions.filter((s) => s.date === date).length,
+    [sessions, date]
+  );
 
   // Load existing session whenever date or subjectId changes
   useEffect(() => {
@@ -340,8 +359,36 @@ export const TakeAttendance: React.FC<TakeAttendanceProps> = ({
           </div>
         </div>
 
+        {/* Holiday toggle button */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            {currentHoliday
+              ? `Holiday on ${formatReadableDate(date, false)} — excluded from % calculations`
+              : 'Need to skip this day? Mark it as a holiday for accurate percentages.'}
+          </span>
+          {currentHoliday ? (
+            <button
+              type="button"
+              onClick={() => onRemoveHoliday(date)}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors whitespace-nowrap"
+            >
+              <CalendarOff className="h-3.5 w-3.5" />
+              <span>Remove Holiday</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowHolidayModal(true)}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/40 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors whitespace-nowrap"
+            >
+              <CalendarOff className="h-3.5 w-3.5" />
+              <span>Mark Day as Holiday</span>
+            </button>
+          )}
+        </div>
+
         {/* Editing indicator if session already exists */}
-        {existingSession && (
+        {!currentHoliday && existingSession && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900/70 px-3.5 py-2.5 text-xs text-blue-800 dark:text-blue-200">
             <span>
               Saved record loaded for <strong>{formatReadableDate(date, false)}</strong>. Changes will update this entry.
@@ -368,102 +415,130 @@ export const TakeAttendance: React.FC<TakeAttendanceProps> = ({
         )}
 
         {/* Quick Mark All / Unmark All actions + Live Counter */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleMarkAll('present')}
-              disabled={sortedStudents.length === 0}
-              className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border text-sm font-semibold transition-colors disabled:opacity-50 whitespace-nowrap ${
-                stats.total > 0 && stats.present === stats.total
-                  ? 'bg-green-600 border-green-600 text-white shadow-sm shadow-green-600/20'
-                  : 'bg-green-50 dark:bg-green-950/50 border-green-200 dark:border-green-800/80 text-green-700 dark:text-green-300 hover:bg-green-100 dark:hover:bg-green-900/60'
-              }`}
-            >
-              <CheckCheck className="h-4 w-4" />
-              <span>Mark All Present</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleMarkAll('absent')}
-              disabled={sortedStudents.length === 0}
-              className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border text-sm font-semibold transition-colors disabled:opacity-50 whitespace-nowrap ${
-                stats.total > 0 && stats.absent === stats.total
-                  ? 'bg-red-600 border-red-600 text-white shadow-sm shadow-red-600/20'
-                  : 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800/80 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60'
-              }`}
-            >
-              <XCircle className="h-4 w-4" />
-              <span>Mark All Absent</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleUnmarkAll}
-              disabled={stats.present + stats.absent === 0}
-              className="col-span-2 sm:col-span-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-45 whitespace-nowrap"
-            >
-              <Eraser className="h-4 w-4" />
-              <span>Unmark All</span>
-            </button>
-          </div>
+        {!currentHoliday && (
+          <>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleMarkAll('present')}
+                  disabled={sortedStudents.length === 0}
+                  className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border text-sm font-semibold transition-colors disabled:opacity-50 whitespace-nowrap ${
+                    stats.total > 0 && stats.present === stats.total
+                      ? 'bg-green-600 border-green-600 text-white shadow-sm shadow-green-600/20'
+                      : 'bg-green-50 dark:bg-green-950/50 border-green-200 dark:border-green-800/80 text-green-700 dark:text-green-300 hover:bg-green-100 dark:hover:bg-green-900/60'
+                  }`}
+                >
+                  <CheckCheck className="h-4 w-4" />
+                  <span>Mark All Present</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleMarkAll('absent')}
+                  disabled={sortedStudents.length === 0}
+                  className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border text-sm font-semibold transition-colors disabled:opacity-50 whitespace-nowrap ${
+                    stats.total > 0 && stats.absent === stats.total
+                      ? 'bg-red-600 border-red-600 text-white shadow-sm shadow-red-600/20'
+                      : 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800/80 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60'
+                  }`}
+                >
+                  <XCircle className="h-4 w-4" />
+                  <span>Mark All Absent</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUnmarkAll}
+                  disabled={stats.present + stats.absent === 0}
+                  className="col-span-2 sm:col-span-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-45 whitespace-nowrap"
+                >
+                  <Eraser className="h-4 w-4" />
+                  <span>Unmark All</span>
+                </button>
+              </div>
 
-          {/* Live Counter */}
-          <div className="grid grid-cols-4 gap-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 px-3 py-2 text-center font-mono-tabular">
-            <div>
-              <span className="block text-[11px] font-sans text-slate-500 dark:text-slate-400">
-                Total
-              </span>
-              <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                {stats.total}
-              </span>
+              {/* Live Counter */}
+              <div className="grid grid-cols-4 gap-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 px-3 py-2 text-center font-mono-tabular">
+                <div>
+                  <span className="block text-[11px] font-sans text-slate-500 dark:text-slate-400">
+                    Total
+                  </span>
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {stats.total}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[11px] font-sans text-emerald-700 dark:text-emerald-400">
+                    Present
+                  </span>
+                  <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                    {stats.present}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[11px] font-sans text-rose-700 dark:text-rose-400">
+                    Absent
+                  </span>
+                  <span className="text-sm font-bold text-rose-600 dark:text-rose-400">
+                    {stats.absent}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[11px] font-sans text-slate-500 dark:text-slate-400">
+                    Unmarked
+                  </span>
+                  <span
+                    className={`text-sm font-bold ${
+                      stats.unmarked > 0
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {stats.unmarked}
+                  </span>
+                </div>
+              </div>
             </div>
-            <div>
-              <span className="block text-[11px] font-sans text-emerald-700 dark:text-emerald-400">
-                Present
-              </span>
-              <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                {stats.present}
-              </span>
-            </div>
-            <div>
-              <span className="block text-[11px] font-sans text-rose-700 dark:text-rose-400">
-                Absent
-              </span>
-              <span className="text-sm font-bold text-rose-600 dark:text-rose-400">
-                {stats.absent}
-              </span>
-            </div>
-            <div>
-              <span className="block text-[11px] font-sans text-slate-500 dark:text-slate-400">
-                Unmarked
-              </span>
-              <span
-                className={`text-sm font-bold ${
-                  stats.unmarked > 0
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                {stats.unmarked}
-              </span>
-            </div>
-          </div>
-        </div>
 
-        {/* Marking progress bar */}
-        {stats.total > 0 && (
-          <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
-            <div
-              className="h-full bg-emerald-500 transition-all duration-200"
-              style={{ width: `${(stats.present / stats.total) * 100}%` }}
-            />
-            <div
-              className="h-full bg-rose-500 transition-all duration-200"
-              style={{ width: `${(stats.absent / stats.total) * 100}%` }}
-            />
-          </div>
+            {/* Marking progress bar */}
+            {stats.total > 0 && (
+              <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
+                <div
+                  className="h-full bg-emerald-500 transition-all duration-200"
+                  style={{ width: `${(stats.present / stats.total) * 100}%` }}
+                />
+                <div
+                  className="h-full bg-rose-500 transition-all duration-200"
+                  style={{ width: `${(stats.absent / stats.total) * 100}%` }}
+                />
+              </div>
+            )}
+          </>
         )}
       </section>
+
+      {currentHoliday ? (
+        <section className="rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 p-6 sm:p-8 text-center space-y-3">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300">
+            <CalendarOff className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              Holiday Marked — {currentHoliday.reason}
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">
+              {formatReadableDate(date, true)} is marked as a holiday. Attendance marking is paused for this day so student percentages stay accurate.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onRemoveHoliday(date)}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold transition-colors"
+          >
+            <span>Remove Holiday &amp; Take Attendance</span>
+          </button>
+        </section>
+      ) : (
+        <>
 
       {/* Search & status filter */}
       <section className="flex flex-col sm:flex-row gap-2.5">
@@ -733,6 +808,21 @@ export const TakeAttendance: React.FC<TakeAttendanceProps> = ({
           </div>
         </div>
       )}
+        </>
+      )}
+
+      {/* Holiday Modal */}
+      <HolidayModal
+        open={showHolidayModal}
+        date={date}
+        existingSessionCount={sessionsOnDateCount}
+        onCancel={() => setShowHolidayModal(false)}
+        onConfirm={(reason) => {
+          onMarkHoliday(date, reason);
+          setDraftRecords({});
+          setShowHolidayModal(false);
+        }}
+      />
     </div>
   );
 };

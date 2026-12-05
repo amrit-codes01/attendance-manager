@@ -6,7 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createClient } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { AttendanceSession, AttendanceStatus, Student, Subject } from './src/types';
+import type { AttendanceSession, AttendanceStatus, Holiday, Student, Subject } from './src/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,6 +30,12 @@ interface SessionRow {
   subject_id: string;
   records: Record<string, AttendanceStatus>;
   updated_at: string;
+}
+
+interface HolidayRow {
+  date: string;
+  reason: string;
+  created_at: string;
 }
 
 function getSupabaseClient(): { client: SupabaseClient | null; urlConfigured: boolean; keyConfigured: boolean } {
@@ -188,10 +194,11 @@ async function startServer() {
     }
 
     try {
-      const [stRes, subRes, sessRes] = await Promise.all([
+      const [stRes, subRes, sessRes, holRes] = await Promise.all([
         client.from('students').select('roll_no, name'),
         client.from('subjects').select('id, name, teacher'),
         client.from('attendance_sessions').select('id, date, subject_id, records, updated_at'),
+        client.from('holidays').select('date, reason, created_at'),
       ]);
 
       const err = stRes.error || subRes.error || sessRes.error;
@@ -218,8 +225,16 @@ async function startServer() {
         records: r.records || {},
         updatedAt: r.updated_at || new Date().toISOString(),
       }));
+      const holidays: Holiday[] =
+        holRes.error && isMissingTableError(holRes.error)
+          ? []
+          : ((holRes.data || []) as HolidayRow[]).map((r) => ({
+              date: r.date,
+              reason: r.reason || '',
+              createdAt: r.created_at || new Date().toISOString(),
+            }));
 
-      return res.json({ students, subjects, sessions });
+      return res.json({ students, subjects, sessions, holidays });
     } catch {
       return res.status(500).json({ error: 'Failed to load data from Supabase.' });
     }
@@ -236,6 +251,7 @@ async function startServer() {
       students?: unknown;
       subjects?: unknown;
       sessions?: unknown;
+      holidays?: unknown;
       replace?: boolean;
     };
 
@@ -259,12 +275,28 @@ async function startServer() {
       records: sanitizeRecords(sess.records) || {},
       updated_at: sess.updatedAt || new Date().toISOString(),
     }));
+    const validHolidays = Array.isArray(body.holidays)
+      ? body.holidays
+          .filter(
+            (h): h is Holiday =>
+              typeof h === 'object' &&
+              h !== null &&
+              typeof h.date === 'string' &&
+              /^\d{4}-\d{2}-\d{2}$/.test(h.date)
+          )
+          .map((h) => ({
+            date: h.date,
+            reason: (h.reason || '').trim().slice(0, 120),
+            created_at: h.createdAt || new Date().toISOString(),
+          }))
+      : [];
 
     try {
       if (body.replace) {
         await client.from('attendance_sessions').delete().neq('id', '');
         await client.from('students').delete().neq('roll_no', '');
         await client.from('subjects').delete().neq('id', '');
+        await client.from('holidays').delete().neq('date', '1900-01-01');
       }
 
       if (validStudents.length > 0) {
@@ -280,6 +312,11 @@ async function startServer() {
       if (validSessions.length > 0) {
         const { error } = await client.from('attendance_sessions').upsert(validSessions, { onConflict: 'id' });
         if (error) return res.status(502).json({ error: error.message });
+      }
+
+      if (validHolidays.length > 0) {
+        const { error } = await client.from('holidays').upsert(validHolidays, { onConflict: 'date' });
+        if (error && !isMissingTableError(error)) return res.status(502).json({ error: error.message });
       }
 
       return res.json({ ok: true });
@@ -446,6 +483,47 @@ async function startServer() {
 
     const { error } = await client.from('attendance_sessions').delete().eq('id', id);
     if (error) return res.status(502).json({ error: error.message });
+    return res.json({ ok: true });
+  });
+
+  // --- Holidays Endpoints ---
+  app.post('/api/supabase/holidays', async (req: Request, res: Response) => {
+    const { client } = getSupabaseClient();
+    if (!client) return res.status(503).json({ error: 'Supabase not configured.' });
+
+    const body = req.body as Partial<Holiday>;
+    if (!body || typeof body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date)) {
+      return res.status(400).json({ error: 'Invalid holiday date.' });
+    }
+
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 120) : '';
+    const createdAt = typeof body.createdAt === 'string' ? body.createdAt : new Date().toISOString();
+
+    // Remove any attendance sessions on that date so percentages remain accurate
+    await client.from('attendance_sessions').delete().eq('date', body.date);
+
+    const { error } = await client
+      .from('holidays')
+      .upsert({ date: body.date, reason, created_at: createdAt }, { onConflict: 'date' });
+    if (error && !isMissingTableError(error)) {
+      return res.status(502).json({ error: error.message });
+    }
+    return res.json({ ok: true });
+  });
+
+  app.delete('/api/supabase/holidays/:date', async (req: Request, res: Response) => {
+    const { client } = getSupabaseClient();
+    if (!client) return res.status(503).json({ error: 'Supabase not configured.' });
+
+    const date = String(req.params.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: 'Invalid holiday date.' });
+    }
+
+    const { error } = await client.from('holidays').delete().eq('date', date);
+    if (error && !isMissingTableError(error)) {
+      return res.status(502).json({ error: error.message });
+    }
     return res.json({ ok: true });
   });
 

@@ -4,11 +4,13 @@ import {
   ArrowRight,
   BookOpen,
   CalendarCheck,
+  CalendarOff,
   ClipboardCheck,
   Copy,
+  UserSearch,
   Users,
 } from 'lucide-react';
-import type { AttendanceSession, Student, Subject } from '../types';
+import type { AttendanceSession, Holiday, Student, Subject } from '../types';
 import {
   buildWhatsAppAbsenteesMessage,
   computeSessionStats,
@@ -23,8 +25,10 @@ interface HomeDashboardProps {
   students: Student[];
   subjects: Subject[];
   sessions: AttendanceSession[];
+  holidays: Holiday[];
   onStartAttendance: (date?: string, subjectId?: string) => void;
   onOpenReportsDefaulters: () => void;
+  onOpenIndividualStudent: () => void;
   onOpenRecordsForToday: () => void;
   onNotify: (message: string) => void;
 }
@@ -36,13 +40,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   students,
   subjects,
   sessions,
+  holidays,
   onStartAttendance,
   onOpenReportsDefaulters,
+  onOpenIndividualStudent,
   onOpenRecordsForToday,
   onNotify,
 }) => {
   const todayISO = getTodayISO();
   const todayDisplay = formatReadableDate(todayISO, true);
+
+  const todayHoliday = useMemo(
+    () => holidays.find((h) => h.date === todayISO),
+    [holidays, todayISO]
+  );
 
   const todaySessions = useMemo(
     () => sessions.filter((s) => s.date === todayISO),
@@ -153,19 +164,38 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <span>B.Tech CS&amp;IT · Batch 2026</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono-tabular">{todayDisplay}</span>
+                {todayHoliday && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
+                      <CalendarOff className="h-3.5 w-3.5" />
+                      <span>Holiday ({todayHoliday.reason})</span>
+                    </span>
+                  </>
+                )}
               </div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
                 Daily Attendance Overview
               </h1>
               <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl">
-                {todaySessions.length > 0
+                {todayHoliday
+                  ? `Today is marked as a holiday (${todayHoliday.reason}). Excluded from attendance calculations.`
+                  : todaySessions.length > 0
                   ? `${todaySessions.length} ${todaySessions.length === 1 ? 'lecture' : 'lectures'} recorded today.`
                   : 'No lectures recorded yet today. Tap Take Attendance to mark your first class.'}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenIndividualStudent}
+              className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+            >
+              <UserSearch className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              <span>Individual Student</span>
+            </button>
             {todaySessions.length > 0 && (
               <button
                 type="button"
@@ -222,7 +252,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             {formatPercent(todayAverage)}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {todaySessions.length > 0
+            {todayHoliday
+              ? `Holiday · ${todayHoliday.reason}`
+              : todaySessions.length > 0
               ? `Across ${todaySessions.length} ${todaySessions.length === 1 ? 'lecture' : 'lectures'}`
               : 'Tap to view daily records'}
           </p>

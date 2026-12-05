@@ -1,10 +1,11 @@
 import { INITIAL_STUDENTS, INITIAL_SUBJECTS } from '../data/initialData';
-import type { AttendanceSession, BackupPayload, Student, Subject, ThemeMode } from '../types';
+import type { AttendanceSession, BackupPayload, Holiday, Student, Subject, ThemeMode } from '../types';
 
 const KEYS = {
   STUDENTS: 'cr_attendance_v1_students',
   SUBJECTS: 'cr_attendance_v1_subjects',
   SESSIONS: 'cr_attendance_v1_sessions',
+  HOLIDAYS: 'cr_attendance_v1_holidays',
   THEME: 'cr_attendance_v1_theme',
 } as const;
 
@@ -80,6 +81,25 @@ export function saveSessions(sessions: AttendanceSession[]): void {
   localStorage.setItem(KEYS.SESSIONS, JSON.stringify(sessions));
 }
 
+export function loadHolidays(): Holiday[] {
+  const raw = localStorage.getItem(KEYS.HOLIDAYS);
+  if (!raw) return [];
+  const parsed = safeParse<unknown>(raw, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (item): item is Holiday =>
+      typeof item === 'object' &&
+      item !== null &&
+      typeof (item as Holiday).date === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test((item as Holiday).date) &&
+      typeof (item as Holiday).reason === 'string'
+  );
+}
+
+export function saveHolidays(holidays: Holiday[]): void {
+  localStorage.setItem(KEYS.HOLIDAYS, JSON.stringify(holidays));
+}
+
 export function loadTheme(): ThemeMode {
   const saved = localStorage.getItem(KEYS.THEME);
   if (saved === 'dark' || saved === 'light') return saved;
@@ -96,15 +116,17 @@ export function saveTheme(theme: ThemeMode): void {
 export function createBackupPayload(
   students: Student[],
   subjects: Subject[],
-  sessions: AttendanceSession[]
+  sessions: AttendanceSession[],
+  holidays: Holiday[] = []
 ): BackupPayload {
   return {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     batch: 'B.Tech CS&IT 2026',
     students,
     subjects,
     sessions,
+    holidays,
   };
 }
 
@@ -157,6 +179,22 @@ export function parseBackupPayload(jsonText: string): BackupPayload {
       sess.records !== null
   );
 
+  const validHolidays: Holiday[] = Array.isArray(data.holidays)
+    ? data.holidays
+        .filter(
+          (h): h is Holiday =>
+            typeof h === 'object' &&
+            h !== null &&
+            typeof h.date === 'string' &&
+            /^\d{4}-\d{2}-\d{2}$/.test(h.date)
+        )
+        .map((h) => ({
+          date: h.date,
+          reason: typeof h.reason === 'string' ? h.reason.trim() : '',
+          createdAt: typeof h.createdAt === 'string' ? h.createdAt : new Date().toISOString(),
+        }))
+    : [];
+
   return {
     version: typeof data.version === 'number' ? data.version : 1,
     exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : new Date().toISOString(),
@@ -164,5 +202,6 @@ export function parseBackupPayload(jsonText: string): BackupPayload {
     students: validStudents,
     subjects: validSubjects,
     sessions: validSessions,
+    holidays: validHolidays,
   };
 }

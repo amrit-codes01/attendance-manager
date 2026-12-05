@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { INITIAL_STUDENTS, INITIAL_SUBJECTS } from '../data/initialData';
-import type { AttendanceSession, BackupPayload, Student, Subject } from '../types';
+import type { AttendanceSession, BackupPayload, Holiday, Student, Subject } from '../types';
 import { compareRollNo, getTodayISO, matchesStudentQuery } from '../utils/attendanceUtils';
 import { createBackupPayload, parseBackupPayload } from '../utils/storage';
 import { SUPABASE_SCHEMA_SQL } from '../utils/supabaseApi';
@@ -30,6 +30,7 @@ interface SettingsProps {
   students: Student[];
   subjects: Subject[];
   sessions: AttendanceSession[];
+  holidays: Holiday[];
   initialSection?: 'students' | 'subjects' | 'data';
   supabaseStatus: SupabaseStatus | null;
   isSyncingDb: boolean;
@@ -57,6 +58,7 @@ export const Settings: React.FC<SettingsProps> = ({
   students,
   subjects,
   sessions,
+  holidays,
   initialSection = 'students',
   supabaseStatus,
   isSyncingDb,
@@ -275,7 +277,7 @@ export const Settings: React.FC<SettingsProps> = ({
   };
 
   const handleExportJSON = () => {
-    const payload = createBackupPayload(students, subjects, sessions);
+    const payload = createBackupPayload(students, subjects, sessions, holidays);
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

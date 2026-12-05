@@ -218,10 +218,12 @@ export function getStudentHistory(
 ): Array<{
   sessionId: string;
   date: string;
+  subjectId: string;
   subjectName: string;
+  teacher: string;
   status: AttendanceStatus;
 }> {
-  const subjectMap = new Map(subjects.map((s) => [s.id, s.name]));
+  const subjectMap = new Map(subjects.map((s) => [s.id, s]));
   const subjectFilter = options?.subjectId && options.subjectId !== 'all' ? options.subjectId : null;
   const startDate = options?.startDate || '';
   const endDate = options?.endDate || '';
@@ -229,7 +231,9 @@ export function getStudentHistory(
   const history: Array<{
     sessionId: string;
     date: string;
+    subjectId: string;
     subjectName: string;
+    teacher: string;
     status: AttendanceStatus;
   }> = [];
 
@@ -239,10 +243,13 @@ export function getStudentHistory(
     if (endDate && sess.date > endDate) continue;
     const status = sess.records[rollNo];
     if (status === 'present' || status === 'absent') {
+      const subj = subjectMap.get(sess.subjectId);
       history.push({
         sessionId: sess.id,
         date: sess.date,
-        subjectName: subjectMap.get(sess.subjectId) || 'Deleted Subject',
+        subjectId: sess.subjectId,
+        subjectName: subj?.name || 'Deleted Subject',
+        teacher: subj?.teacher || '',
         status,
       });
     }

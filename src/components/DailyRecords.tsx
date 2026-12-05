@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar as CalendarIcon,
+  CalendarOff,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -11,7 +12,7 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
-import type { AttendanceSession, Student, Subject } from '../types';
+import type { AttendanceSession, Holiday, Student, Subject } from '../types';
 import {
   buildWhatsAppAbsenteesMessage,
   compareRollNo,
@@ -24,14 +25,18 @@ import {
 } from '../utils/attendanceUtils';
 import { exportDayToExcel, exportDayToPDF } from '../utils/exportUtils';
 import { ConfirmDialog } from './ConfirmDialog';
+import { HolidayModal } from './HolidayModal';
 
 interface DailyRecordsProps {
   students: Student[];
   subjects: Subject[];
   sessions: AttendanceSession[];
+  holidays: Holiday[];
   initialSelectedDate?: string;
   onEditSession: (date: string, subjectId: string) => void;
   onDeleteSession: (sessionId: string) => void;
+  onMarkHoliday: (date: string, reason: string) => void;
+  onRemoveHoliday: (date: string) => void;
   onNotify: (message: string) => void;
 }
 
@@ -45,9 +50,12 @@ export const DailyRecords: React.FC<DailyRecordsProps> = ({
   students,
   subjects,
   sessions,
+  holidays,
   initialSelectedDate,
   onEditSession,
   onDeleteSession,
+  onMarkHoliday,
+  onRemoveHoliday,
   onNotify,
 }) => {
   const todayISO = getTodayISO();
@@ -66,6 +74,7 @@ export const DailyRecords: React.FC<DailyRecordsProps> = ({
   // Track which tab ('absent' | 'present') is active per session card
   const [listModeBySession, setListModeBySession] = useState<Record<string, 'absent' | 'present'>>({});
   const [pendingDeleteSession, setPendingDeleteSession] = useState<AttendanceSession | null>(null);
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
 
   const subjectMap = useMemo(() => new Map(subjects.map((s) => [s.id, s])), [subjects]);
   const sortedStudents = useMemo(
@@ -88,6 +97,12 @@ export const DailyRecords: React.FC<DailyRecordsProps> = ({
     }
     return map;
   }, [sessions]);
+
+  const holidayByDate = useMemo(() => {
+    return new Map(holidays.map((h) => [h.date, h]));
+  }, [holidays]);
+
+  const selectedHoliday = holidayByDate.get(selectedDate);
 
   const daySessions = useMemo(
     () => sessions.filter((s) => s.date === selectedDate),
@@ -258,6 +273,7 @@ export const DailyRecords: React.FC<DailyRecordsProps> = ({
               return <div key={`empty-${idx}`} className="h-11" />;
             }
             const count = sessionCountByDate.get(cell.dateStr) || 0;
+            const holiday = holidayByDate.get(cell.dateStr);
             const isSelected = cell.dateStr === selectedDate;
             const isToday = cell.dateStr === todayISO;
 
@@ -269,6 +285,8 @@ export const DailyRecords: React.FC<DailyRecordsProps> = ({
                 className={`relative h-11 rounded-xl flex flex-col items-center justify-center text-xs font-mono-tabular transition-colors ${
                   isSelected
                     ? 'bg-blue-600 text-white font-bold shadow-xs'
+                    : holiday
+                    ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 font-semibold border border-amber-200 dark:border-amber-800/70 hover:bg-amber-100 dark:hover:bg-amber-900/60'
                     : count > 0
                     ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 font-semibold border border-emerald-200 dark:border-emerald-800/70 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
                     : isToday
@@ -277,14 +295,24 @@ export const DailyRecords: React.FC<DailyRecordsProps> = ({
                 }`}
               >
                 <span>{cell.dayNum}</span>
-                {count > 0 && (
+                {holiday ? (
                   <span
                     className={`text-[9px] leading-none mt-0.5 ${
-                      isSelected ? 'text-blue-100' : 'text-emerald-700 dark:text-emerald-400'
+                      isSelected ? 'text-blue-100' : 'text-amber-700 dark:text-amber-400'
                     }`}
                   >
-                    {count}L
+                    H
                   </span>
+                ) : (
+                  count > 0 && (
+                    <span
+                      className={`text-[9px] leading-none mt-0.5 ${
+                        isSelected ? 'text-blue-100' : 'text-emerald-700 dark:text-emerald-400'
+                      }`}
+                    >
+                      {count}L
+                    </span>
+                  )
                 )}
               </button>
             );
@@ -295,6 +323,10 @@ export const DailyRecords: React.FC<DailyRecordsProps> = ({
           <div className="flex items-center gap-1.5">
             <span className="inline-block h-3 w-3 rounded-sm bg-emerald-100 dark:bg-emerald-950 border border-emerald-300 dark:border-emerald-700" />
             <span>Attendance recorded (L = lectures)</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-block h-3 w-3 rounded-sm bg-amber-100 dark:bg-amber-950 border border-amber-300 dark:border-amber-700" />
+            <span>Holiday (H)</span>
           </div>
         </div>
       </section>
@@ -309,59 +341,118 @@ export const DailyRecords: React.FC<DailyRecordsProps> = ({
             <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
               {formatReadableDate(selectedDate, true)}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {daySessions.length === 0
+            <p
+              className={`text-xs mt-0.5 ${
+                selectedHoliday
+                  ? 'font-semibold text-amber-700 dark:text-amber-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {selectedHoliday
+                ? `Holiday · ${selectedHoliday.reason}`
+                : daySessions.length === 0
                 ? 'No lectures recorded on this date'
                 : `${daySessions.length} ${daySessions.length === 1 ? 'lecture' : 'lectures'} recorded`}
             </p>
           </div>
 
-          {daySessions.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedHoliday ? (
               <button
                 type="button"
-                onClick={() => handleCopyWhatsApp()}
-                className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
+                onClick={() => onRemoveHoliday(selectedDate)}
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors whitespace-nowrap"
               >
-                <Copy className="h-3.5 w-3.5" />
-                <span>Copy Absentees</span>
+                <CalendarOff className="h-3.5 w-3.5" />
+                <span>Remove Holiday</span>
               </button>
+            ) : (
               <button
                 type="button"
-                onClick={() => handleDownloadPDF('all')}
-                className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap"
+                onClick={() => setShowHolidayModal(true)}
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/40 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors whitespace-nowrap"
               >
-                <FileText className="h-3.5 w-3.5" />
-                <span>PDF (Day)</span>
+                <CalendarOff className="h-3.5 w-3.5" />
+                <span>Mark as Holiday</span>
               </button>
-              <button
-                type="button"
-                onClick={() => handleDownloadExcel('all')}
-                className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white transition-colors whitespace-nowrap"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                <span>Excel (Day)</span>
-              </button>
-            </div>
-          )}
+            )}
+
+            {!selectedHoliday && daySessions.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleCopyWhatsApp()}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Copy Absentees</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPDF('all')}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>PDF (Day)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadExcel('all')}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  <span>Excel (Day)</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
-        {daySessions.length === 0 ? (
+        {selectedHoliday ? (
+          <div className="rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 p-8 text-center space-y-3">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300">
+              <CalendarOff className="h-6 w-6" />
+            </div>
+            <p className="text-base font-bold text-slate-900 dark:text-slate-100">
+              Holiday — {selectedHoliday.reason}
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-300 max-w-sm mx-auto">
+              Classes on {formatReadableDate(selectedDate, false)} are excluded from total lecture counts so attendance percentages remain accurate.
+            </p>
+            <button
+              type="button"
+              onClick={() => onRemoveHoliday(selectedDate)}
+              className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold transition-colors"
+            >
+              <span>Remove Holiday</span>
+            </button>
+          </div>
+        ) : daySessions.length === 0 ? (
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center space-y-3">
             <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
               No attendance logged for {formatReadableDate(selectedDate, false)}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              Select a highlighted green date on the calendar or record attendance for this date now.
+              Select a highlighted green date on the calendar, take attendance, or mark this date as a holiday.
             </p>
-            <button
-              type="button"
-              onClick={() => onEditSession(selectedDate, subjects[0]?.id || '')}
-              className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
-            >
-              <ClipboardCheck className="h-4 w-4" />
-              <span>Take Attendance for This Date</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onEditSession(selectedDate, subjects[0]?.id || '')}
+                className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
+              >
+                <ClipboardCheck className="h-4 w-4" />
+                <span>Take Attendance for This Date</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHolidayModal(true)}
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-sm font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors"
+              >
+                <CalendarOff className="h-4 w-4" />
+                <span>Mark as Holiday</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-4">
@@ -557,6 +648,17 @@ export const DailyRecords: React.FC<DailyRecordsProps> = ({
             onNotify('Deleted attendance record.');
             setPendingDeleteSession(null);
           }
+        }}
+      />
+
+      <HolidayModal
+        open={showHolidayModal}
+        date={selectedDate}
+        existingSessionCount={daySessions.length}
+        onCancel={() => setShowHolidayModal(false)}
+        onConfirm={(reason) => {
+          onMarkHoliday(selectedDate, reason);
+          setShowHolidayModal(false);
         }}
       />
     </div>
