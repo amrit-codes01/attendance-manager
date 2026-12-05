@@ -1,0 +1,6 @@
+{
+  "name": "CR Attendance Manager",
+  "description": "Mobile-first daily attendance manager for B.Tech CS&IT 2026 batch with reports, PDF/Excel export, and local backup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
